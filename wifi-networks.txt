@@ -1,0 +1,94 @@
+from flask import Flask, render_template, request, redirect, url_for, session, jsonify
+from flask_sqlalchemy import SQLAlchemy
+from flask_bcrypt import Bcrypt
+import pandas as pd
+import numpy as np
+
+app = Flask(__name__)
+app.config['SECRET_KEY'] = 'secret'
+app.config['SQLALCHEMY_DATABASE_URI'] = 'sqlite:///database.db'
+
+db = SQLAlchemy(app)
+bcrypt = Bcrypt(app)
+
+class User(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    username = db.Column(db.String(50))
+    password = db.Column(db.String(100))
+
+class Prediction(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    throughput = db.Column(db.Float)
+    latency = db.Column(db.Float)
+    packet_loss = db.Column(db.Float)
+    result = db.Column(db.String(20))
+
+def predict_attack(throughput, latency, packet_loss):
+    if latency > 100 or packet_loss > 5:
+        return "Attack"
+    return "Normal"
+
+@app.route('/')
+def home():
+    return render_template('index.html')
+
+@app.route('/register', methods=['GET', 'POST'])
+def register():
+    if request.method == 'POST':
+        password = bcrypt.generate_password_hash(request.form['password']).decode()
+        user = User(username=request.form['username'], password=password)
+        db.session.add(user)
+        db.session.commit()
+        return redirect('/login')
+    return render_template('register.html')
+
+@app.route('/login', methods=['GET', 'POST'])
+def login():
+    if request.method == 'POST':
+        user = User.query.filter_by(username=request.form['username']).first()
+        if user and bcrypt.check_password_hash(user.password, request.form['password']):
+            session['user'] = user.username
+            return redirect('/dashboard')
+    return render_template('login.html')
+
+@app.route('/dashboard')
+def dashboard():
+    return render_template('dashboard.html')
+
+@app.route('/predict', methods=['GET', 'POST'])
+def predict():
+    if request.method == 'POST':
+        throughput = float(request.form['throughput'])
+        latency = float(request.form['latency'])
+        packet_loss = float(request.form['packet_loss'])
+
+        result = predict_attack(throughput, latency, packet_loss)
+
+        pred = Prediction(
+            throughput=throughput,
+            latency=latency,
+            packet_loss=packet_loss,
+            result=result
+        )
+
+        db.session.add(pred)
+        db.session.commit()
+
+        return render_template('predict.html', result=result)
+
+    return render_template('predict.html')
+
+@app.route('/api/predict', methods=['POST'])
+def api_predict():
+    data = request.json
+    result = predict_attack(
+        data['throughput'],
+        data['latency'],
+        data['packet_loss']
+    )
+    return jsonify({'prediction': result})
+
+if __name__ == '__main__':
+    with app.app_context():
+        db.create_all()
+    app.run(debug=True)
